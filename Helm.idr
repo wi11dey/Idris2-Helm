@@ -21,3 +21,6 @@ rawRelease : Object
 
 release : Release
 release = fromObject rawRelease
+
+%foreign "helm:root"
+helmChart : String -> IO ()

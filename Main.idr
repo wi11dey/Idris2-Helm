@@ -1,23 +1,106 @@
-import Core.Context
+module Main
+
+import Compiler.ANF
 import Compiler.Common
-import Compiler.LambdaLift
+import Control.Writer.Writer
+import Core.Context
+import Data.String
+import Data.String.Extra
 import Idris.Driver
 import Idris.Syntax
+import Libraries.Utils.Path
 
-directive : [String] -> String
-directive components = "{{- \{joined} -}}" where
-  joined = join " " components
+quote : Show s => s -> String
+quote s = "\"\{show s}\""
 
--- convertDefinition : LiftedDef -> String
--- convertDefinition a = 
+mustache : List String -> String
+mustache components = "{{- \{unwords components} -}}" where
 
+define : Name -> Writer (List String) String -> String
+define name body = 
+  let (last, init) = runWriter $ convert body in
+  unlines [
+    mustache ["define", quote name],
+    unlines init,
+    last,
+    mustache ["end"]
+  ]
+
+convertVar : AVar -> String
+convertVar (ALocal i) = "(index (get . \"args\") \{show i})"
+convertVar ANull = "false"
+
+convertConstant : Constant -> String
+convertConstant (Str s) = quote s
+convertConstant (Ch s) = quote s
+convertConstant WorldVal = "0"
+convertConstant (PrT Int64Type) = "int64"
+convertConstant (PrT Bits64Type) = "int64"
+convertConstant (PrT DoubleType) = "float64"
+convertConstant (PrT CharType) = "string"
+convertConstant (PrT _) = "int"
+convertConstant c = show c
+
+-- TODO(wdey): Inline so can use arg names as well
+partial convertOp : {0 arity : Nat} -> PrimFn arity -> String
+convertOp (Add _) = "add"
+convertOp (Sub _) = "sub"
+convertOp (Mul _) = "mul"
+convertOp (Div _) = "div"
+convertOp (Mod _) = "mod"
+convertOp (Neg _) = "mul -1"
+convertOp (LT _) = "lt"
+convertOp (LTE _) = "le"
+convertOp (EQ _) = "eq"
+convertOp (GTE _) = "ge"
+convertOp (GT _) = "gt"
+convertOp StrLength = "len"
+convertOp StrHead = "substr 0 1"
+convertOp StrTail = "trunc -1"
+convertOp StrCons = "print"
+convertOp StrAppend = "append"
+convertOp StrSubstr = "substr"
+convertOp DoubleCeiling = "ceil"
+convertOp DoubleFloor = "floor"
+convertOp (Cast String Int) = "atoi"
+convertOp (Cast _ Double) = "float64"
+convertOp Crash = "fail"
+
+convertFileContext : FC -> String
+convertFileContext EmptyFC = ""
+convertFileContext fc = " /* \{show fc} */ "
+
+convert : ANF -> Writer (List String) String
+convert (AV fc var) = pure $ convertFileContext fc ++ convertVar var
+convert (ALet fc varIndex value body) = do
+  value' <- convert value
+  tell [mustache ["$x\{show varIndex} := " ++ value']]
+  convert body
+convert (AOp fc _ op args) = pure $ unwords $ convertOp op :: toList (map convertVar args)
+
+convertDefinition : (Name, ANFDef) -> String
+convertDefinition (name, (MkAFun _ expr)) = define name $ convert expr
+convertDefinition (name, (MkAError expr)) = define name body where
+  body : Writer (List String) String
+  body = do
+    last <- expr
+    pure $ mustache ["fail", last]
+convertDefinition _ = ""
+
+compile : Ref Ctxt Defs -> Ref Syn SyntaxInfo -> (tmpDir : String) -> (execDir : String) -> ClosedTerm -> (outputFile : String) -> Core (Maybe String)
 compile syn defs tempDir outputDir term outputFile = do
-  compileData <- getCompileData False Lifted term
-  coreLift $ putStrLn "Maybe in an hour."
-  -- let templates = map toTemplate compileData.lambdaLifted where
-  --   toTemplate = []
-  -- pure $ join "\n" templates ++ "\n"
+  compileData <- getCompileData False ANF term
+  coreLift $ putStrLn 
+    $ unlines
+    $ map (\(a, b) => show a ++ "=" ++ show b)
+    $ compileData.anf
+  let templates = map convertDefinition compileData.anf
+  let outputPath = outputDir </> outputFile
+  writeFile outputPath $ unlines templates
+  pure $ Just outputPath
 
+execute : Ref Ctxt Defs -> Ref Syn SyntaxInfo -> (execDir : String) -> ClosedTerm -> Core ()
 execute defs syn dir term = do coreLift $ putStrLn "Maybe in an hour."
 
+main : IO ()
 main = mainWithCodegens [("helm", MkCG compile execute Nothing Nothing)]

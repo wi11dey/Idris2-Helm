@@ -3,4 +3,7 @@ version = 1.0.0
 
 modules = Main
 
-depends = idris2, contrib, network
+depends = idris2, contrib
+
+executable = typed-helm
+main = Main
