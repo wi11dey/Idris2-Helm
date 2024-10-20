@@ -2,10 +2,12 @@ module Main
 
 import Compiler.ANF
 import Compiler.Common
-import Control.Writer.Writer
+import Control.Monad.Identity
+import Control.Monad.Writer
 import Core.Context
 import Data.String
 import Data.String.Extra
+import Data.Vect
 import Idris.Driver
 import Idris.Syntax
 import Libraries.Utils.Path
@@ -18,7 +20,7 @@ mustache components = "{{- \{unwords components} -}}" where
 
 define : Name -> Writer (List String) String -> String
 define name body = 
-  let (last, init) = runWriter $ convert body in
+  let (last, init) = runWriter body in
   unlines [
     mustache ["define", quote name],
     unlines init,
@@ -37,12 +39,13 @@ convertConstant WorldVal = "0"
 convertConstant (PrT Int64Type) = "int64"
 convertConstant (PrT Bits64Type) = "int64"
 convertConstant (PrT DoubleType) = "float64"
+convertConstant (PrT StringType) = "string"
 convertConstant (PrT CharType) = "string"
 convertConstant (PrT _) = "int"
 convertConstant c = show c
 
 -- TODO(wdey): Inline so can use arg names as well
-partial convertOp : {0 arity : Nat} -> PrimFn arity -> String
+convertOp : {0 arity : Nat} -> PrimFn arity -> String
 convertOp (Add _) = "add"
 convertOp (Sub _) = "sub"
 convertOp (Mul _) = "mul"
@@ -62,9 +65,11 @@ convertOp StrAppend = "append"
 convertOp StrSubstr = "substr"
 convertOp DoubleCeiling = "ceil"
 convertOp DoubleFloor = "floor"
-convertOp (Cast String Int) = "atoi"
-convertOp (Cast _ Double) = "float64"
+convertOp (Cast StringType IntType) = "string"
+convertOp (Cast CharType IntType) = "atoi"
+convertOp (Cast _ DoubleType) = "float64"
 convertOp Crash = "fail"
+convertOp _ = ""
 
 convertFileContext : FC -> String
 convertFileContext EmptyFC = ""
@@ -77,13 +82,14 @@ convert (ALet fc varIndex value body) = do
   tell [mustache ["$x\{show varIndex} := " ++ value']]
   convert body
 convert (AOp fc _ op args) = pure $ unwords $ convertOp op :: toList (map convertVar args)
+convert _ = pure ""
 
 convertDefinition : (Name, ANFDef) -> String
 convertDefinition (name, (MkAFun _ expr)) = define name $ convert expr
 convertDefinition (name, (MkAError expr)) = define name body where
   body : Writer (List String) String
   body = do
-    last <- expr
+    last <- convert expr
     pure $ mustache ["fail", last]
 convertDefinition _ = ""
 
