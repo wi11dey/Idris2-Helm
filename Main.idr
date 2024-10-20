@@ -1,5 +1,3 @@
-module Main
-
 import Compiler.ANF
 import Compiler.Common
 import Control.Monad.Identity
@@ -12,8 +10,11 @@ import Idris.Driver
 import Idris.Syntax
 import Libraries.Utils.Path
 
-quote : Show s => s -> String
-quote s = "\"\{show s}\""
+quote : String -> String
+quote s = "\"\{s}\""
+
+helmName : Name -> String
+helmName = show
 
 mustache : List String -> String
 mustache components = "{{- \{unwords components} -}}" where
@@ -22,19 +23,17 @@ define : Name -> Writer (List String) String -> String
 define name body = 
   let (last, init) = runWriter body in
   unlines [
-    mustache ["define", quote name],
+    mustache ["define", quote $ helmName name],
     unlines init,
     last,
     mustache ["end"]
   ]
 
 convertVar : AVar -> String
-convertVar (ALocal i) = "(index (get . \"args\") \{show i})"
+convertVar (ALocal i) = "$x\{show i}"
 convertVar ANull = "false"
 
 convertConstant : Constant -> String
-convertConstant (Str s) = quote s
-convertConstant (Ch s) = quote s
 convertConstant WorldVal = "0"
 convertConstant (PrT Int64Type) = "int64"
 convertConstant (PrT Bits64Type) = "int64"
@@ -69,7 +68,7 @@ convertOp (Cast StringType IntType) = "string"
 convertOp (Cast CharType IntType) = "atoi"
 convertOp (Cast _ DoubleType) = "float64"
 convertOp Crash = "fail"
-convertOp _ = ""
+convertOp op = " /* UNIMPLEMENTED!! \{show op} */ "
 
 convertFileContext : FC -> String
 convertFileContext EmptyFC = ""
@@ -82,15 +81,28 @@ convert (ALet fc varIndex value body) = do
   tell [mustache ["$x\{show varIndex} := " ++ value']]
   convert body
 convert (AOp fc _ op args) = pure $ unwords $ convertOp op :: toList (map convertVar args)
-convert _ = pure ""
+convert (APrimVal fc constant) = pure $ convertFileContext fc ++ convertConstant constant
+convert (AAppName fc _ name args) = pure
+  $ convertFileContext fc
+  ++ "(include \"\{helmName name}\" (dict \"args\" (list \{vars}) \"root\" (get . \"root\")))"
+  where
+    vars : String
+    vars = unwords $ map convertVar args
+-- TODO(wdey)
+convert anf = pure $ " /* UNIMPLEMENTED!! \{show anf} */ "
 
 convertDefinition : (Name, ANFDef) -> String
-convertDefinition (name, (MkAFun _ expr)) = define name $ convert expr
-convertDefinition (name, (MkAError expr)) = define name body where
-  body : Writer (List String) String
-  body = do
-    last <- convert expr
-    pure $ mustache ["fail", last]
+convertDefinition (name, (MkAFun args expr)) = define name $ do
+  tell [mustache ["$args := get . \"args\""]]
+  let
+    assignArg : Int -> Writer (List String) ()
+    assignArg i = tell [mustache ["$x\{show i} := (index $args \{show i})"]]
+  traverse_ assignArg args
+  last <- convert expr
+  pure $ mustache ["toYaml", last]
+convertDefinition (name, (MkAError expr)) = define name $ do
+  last <- convert expr
+  pure $ mustache ["fail", last]
 convertDefinition _ = ""
 
 compile : Ref Ctxt Defs -> Ref Syn SyntaxInfo -> (tmpDir : String) -> (execDir : String) -> ClosedTerm -> (outputFile : String) -> Core (Maybe String)
