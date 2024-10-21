@@ -4,7 +4,7 @@ import Kubernetes
 
 Zone = String
 
-podNames : StatefulSet -> [String]
+podNames : StatefulSet -> List String
 podNames sts = [
   "\{sts.metadata.name}-\{show ordinal}" |
   ordinal <- [0..(sts.spec.replicas - 1)]
@@ -22,7 +22,7 @@ pvcs sts = [
 getCurrentZone : (podName : String) -> [PersistentVolumeClaim] -> Maybe Zone
 getCurrentZone podName pvcs =
 
-preprovision : StatefulSet -> ([PersistentVolumeClaim], )
+preprovision : StatefulSet -> (List PersistentVolumeClaim, List Pod)
 preprovision sts =
   let existingPvcs = 
   let zones = availabilityZones Values.apollo.environment.infrastructureProvider in
