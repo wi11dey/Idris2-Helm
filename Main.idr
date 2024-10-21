@@ -43,19 +43,24 @@ dict entries = "dict" <| map entry entries where
   entry (key, value) = unwords [quote key, value]
 
 total assign : (lhs : String) -> (rhs : String) -> Writer (List String) ()
-assign lhs rhs = emit [lhs, ":=", rhs]
+assign lhs rhs with (lhs == rhs)
+  assign _ _ | True = pure ()
+  assign lhs rhs | otherwise = emit [lhs, ":=", rhs]
 
 total local : Int -> String -> Writer (List String) ()
 local i value = assign "$x\{show i}" value
 
 total capture : String -> Writer (List String) String -> Writer (List String) ()
-capture var = (>>= assign var)
+capture var body = do
+  value <- body
+  if var /= value then emit [var, "=", value] else pure ()
 
 total branches : List (String, Writer (List String) String) -> Maybe (Writer (List String) String) -> Writer (List String) String
 branches [] Nothing = pure ""
 branches [] (Just els) = els
 branches ((condition, body) :: rest) els = do
   let result = "$result"
+  assign result "false"
   emit ["if", condition]
   indent $ capture result body
   for_ rest $ \(condition', body') => do
