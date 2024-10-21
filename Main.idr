@@ -17,21 +17,31 @@ helmName : Name -> String
 helmName = show
 
 mustache : List String -> String
-mustache components = "{{- \{unwords components} -}}" where
+mustache components = "{{- \{unwords components} -}}"
+
+indentLine : String -> String
+indentLine = ("  " ++)
+
+call : String -> List String -> String
+call f args = "(\{unwords $ f :: args})"
+
+dict : List (String, String) -> String
+dict entries = call "dict" $ map entry entries where
+  entry : (String, String) -> String
+  entry (key, value) = unwords [quote key, value]
+
+local : Int -> String -> Writer (List String) ()
+local i value = tell [mustache ["$x\{show i} := " ++ value]]
 
 define : Name -> Writer (List String) String -> String
 define name body = 
   let (last, init) = runWriter body in
   unlines [
     mustache ["define", quote $ helmName name],
-    unlines init,
-    last,
+    unlines $ map indentLine init,
+    indentLine $ mustache [last],
     mustache ["end"]
   ]
-
-convertVar : AVar -> String
-convertVar (ALocal i) = "$x\{show i}"
-convertVar ANull = "false"
 
 convertConstant : Constant -> String
 convertConstant WorldVal = "0"
@@ -64,11 +74,19 @@ convertOp StrAppend = "append"
 convertOp StrSubstr = "substr"
 convertOp DoubleCeiling = "ceil"
 convertOp DoubleFloor = "floor"
-convertOp (Cast StringType IntType) = "string"
+convertOp (Cast StringType IntType) = "atoi"
 convertOp (Cast CharType IntType) = "atoi"
 convertOp (Cast _ DoubleType) = "float64"
+convertOp (Cast IntType StringType) = "printf \"%d\""
 convertOp Crash = "fail"
 convertOp op = " /* UNIMPLEMENTED!! \{show op} */ "
+
+convertVar : AVar -> String
+convertVar (ALocal i) = "$x\{show i}"
+convertVar ANull = "false"
+
+convertArgs : List AVar -> String
+convertArgs args = call "list" $ map convertVar args
 
 convertFileContext : FC -> String
 convertFileContext EmptyFC = ""
@@ -78,16 +96,37 @@ convert : ANF -> Writer (List String) String
 convert (AV fc var) = pure $ convertFileContext fc ++ convertVar var
 convert (ALet fc varIndex value body) = do
   value' <- convert value
-  tell [mustache ["$x\{show varIndex} := " ++ value']]
+  local varIndex value'
   convert body
-convert (AOp fc _ op args) = pure $ unwords $ convertOp op :: toList (map convertVar args)
-convert (APrimVal fc constant) = pure $ convertFileContext fc ++ convertConstant constant
-convert (AAppName fc _ name args) = pure
+convert (AOp fc _ op args) = pure
   $ convertFileContext fc
-  ++ "(include \"\{helmName name}\" (dict \"args\" (list \{vars}) \"root\" (get . \"root\")))"
-  where
-    vars : String
-    vars = unwords $ map convertVar args
+  ++ unwords (convertOp op :: toList (map convertVar args))
+convert (APrimVal fc constant) = pure $ convertFileContext fc ++ convertConstant constant
+convert (AAppName fc _ name args) = pure $ convertFileContext fc ++ call "fromYaml" [
+  call "include" [
+    quote $ helmName name,
+    dict [
+      ("args", convertArgs args),
+      ("root", call "get" [".", quote "root"])
+    ]
+  ]
+]
+convert (AUnderApp fc name missing args) = pure $ convertFileContext fc ++ dict [
+  ("template", quote $ helmName name),
+  ("nargs", show $ (length args) + missing),
+  ("args", convertArgs args)
+]
+convert (AApp fc _ closure arg) = do
+  tell ["""
+  {{- $newArgs := append (get \{convertVar closure} "args") \{convertVar arg} -}}
+  {{- if eq (len $newArgs) (get \{convertVar closure} "nargs") -}}
+    {{- $applied := include (get \{convertVar closure} "template") (dict "args" $newArgs "root" (get . "root")) | fromYaml -}}
+  {{- else -}}
+    {{- $applied := mustDeepCopy \{convertVar closure} -}}
+    {{- $_ := set $applied "args" $newArgs -}}
+  {{- end -}}
+"""]
+  pure "$applied"
 -- TODO(wdey)
 convert anf = pure $ " /* UNIMPLEMENTED!! \{show anf} */ "
 
@@ -96,13 +135,13 @@ convertDefinition (name, (MkAFun args expr)) = define name $ do
   tell [mustache ["$args := get . \"args\""]]
   let
     assignArg : Int -> Writer (List String) ()
-    assignArg i = tell [mustache ["$x\{show i} := (index $args \{show i})"]]
+    assignArg i = local i $ call "index" ["$args", show i]
   traverse_ assignArg args
   last <- convert expr
-  pure $ mustache ["toYaml", last]
+  pure $ "toYaml " ++ last
 convertDefinition (name, (MkAError expr)) = define name $ do
   last <- convert expr
-  pure $ mustache ["fail", last]
+  pure $ "fail " ++ last
 convertDefinition _ = ""
 
 compile : Ref Ctxt Defs -> Ref Syn SyntaxInfo -> (tmpDir : String) -> (execDir : String) -> ClosedTerm -> (outputFile : String) -> Core (Maybe String)
