@@ -138,27 +138,27 @@ convertVar ANull = "false"
 total convertArgs : List AVar -> String
 convertArgs args = "list" <| convertVar <$> args
 
-total convertFileContext : FC -> String
-convertFileContext EmptyFC = ""
-convertFileContext fc = " /* \{show fc} */ "
+total prependFileContext : FC -> String
+prependFileContext EmptyFC = ""
+prependFileContext fc = "/* \{show fc} */ "
 
 total emitFileContext : FC -> Writer (List String) ()
 emitFileContext EmptyFC = pure ()
-emitFileContext fc = emit [convertFileContext fc]
+emitFileContext fc = emit [prependFileContext fc]
 
 convert : ANF -> Writer (List String) String
-convert (AV fc var) = pure $ convertFileContext fc ++ convertVar var
+convert (AV fc var) = pure $ prependFileContext fc ++ convertVar var
 convert (ALet fc varIndex value body) = do
   emitFileContext fc
   local varIndex !(convert value)
   convert body
 convert (AOp fc _ op args) = pure
-  $ convertFileContext fc
+  $ prependFileContext fc
   ++ (convertOp op <| toList (convertVar <$> args))
 convert (AAppName fc _ name args) = pure
-  $ convertFileContext fc
+  $ prependFileContext fc
   ++ include (quote $ helmName name) (convertArgs args)
-convert (AUnderApp fc name missing args) = pure $ convertFileContext fc ++ dict [
+convert (AUnderApp fc name missing args) = pure $ prependFileContext fc ++ dict [
   ("template", quote $ helmName name),
   ("nargs", show $ (length args) + missing),
   ("args", convertArgs args)
@@ -177,9 +177,9 @@ convert (AApp fc _ closure arg) = do
       pure $ include (field "template") newArgs
     )]
     (Just $ pure $ "set" <| ["mustDeepCopy" <| [var], quote "args", newArgs])
-convert (APrimVal fc constant) = pure $ convertFileContext fc ++ convertConstant constant
+convert (APrimVal fc constant) = pure $ prependFileContext fc ++ convertConstant constant
 convert (ACon fc name _ (Just tag) args) = pure
-  $ convertFileContext fc
+  $ prependFileContext fc
   ++ "/* \{helmName name} */ " 
   ++ dict [
     ("tag", show tag),
@@ -203,11 +203,11 @@ convert (AConCase fc var cases deflt) = do
           convert body
       ))
     (deflt <&> convert)
-convert (AErased fc) = pure $ convertFileContext fc ++ "false"
+convert (AErased fc) = pure $ prependFileContext fc ++ "false"
 convert (AExtPrim fc _ name args) = pure
-  $ convertFileContext fc
+  $ prependFileContext fc
   ++ (helmName name <| convertVar <$> args)
-convert (ACrash fc reason) = pure $ convertFileContext fc ++ ("fail" <| [quote reason])
+convert (ACrash fc reason) = pure $ prependFileContext fc ++ ("fail" <| [quote reason])
 
 convertDefinition : (Name, ANFDef) -> String
 convertDefinition (name, (MkAFun arguments expr)) = define name $ do
