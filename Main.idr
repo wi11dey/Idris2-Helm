@@ -28,9 +28,7 @@ indentLine : String -> String
 indentLine = ("  " ++)
 
 indent : Writer (List String) a -> Writer (List String) a
-indent body = pass $ do
-  value <- body
-  pure (value, map indentLine)
+indent body = pass $ pure (!body, map indentLine)
 
 (<|) : String -> List String -> String
 (<|) f args = "(\{unwords $ f :: args})"
@@ -139,10 +137,7 @@ convertFileContext fc = " /* \{show fc} */ "
 
 convert : ANF -> Writer (List String) String
 convert (AV fc var) = pure $ convertFileContext fc ++ convertVar var
-convert (ALet fc varIndex value body) = do
-  value' <- convert value
-  local varIndex value'
-  convert body
+convert (ALet fc varIndex value body) = local varIndex !(convert value) >> convert body
 convert (AOp fc _ op args) = pure
   $ convertFileContext fc
   ++ (convertOp op <| toList (convertVar <$> args))
