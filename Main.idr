@@ -77,7 +77,8 @@ define name body =
     :: init
     ++ [
       indentLine $ mustache [last],
-      mustache ["end"]
+      mustache ["end"],
+      ""
     ]
 
 total include : (templateName : String) -> (args : String) -> String
