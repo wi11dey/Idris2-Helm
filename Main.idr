@@ -22,6 +22,11 @@ mustache components = "{{- \{unwords components} -}}"
 indentLine : String -> String
 indentLine = ("  " ++)
 
+indentBlock : Writer (List String) a -> Writer (List String) a
+indentBlock block = pass $ do
+  value <- block
+  pure (value, map indentLine)
+
 call : String -> List String -> String
 call f args = "(\{unwords $ f :: args})"
 
@@ -30,15 +35,32 @@ dict entries = call "dict" $ map entry entries where
   entry : (String, String) -> String
   entry (key, value) = unwords [quote key, value]
 
+assign : (lhs : String) -> (rhs : String) -> Writer (List String) ()
+assign lhs rhs = tell [mustache [lhs, ":=", rhs]]
+
 local : Int -> String -> Writer (List String) ()
-local i value = tell [mustache ["$x\{show i} := " ++ value]]
+local i value = assign "$x\{show i}" value
+
+branches : List (String, Writer (List String) String) -> Writer (List String) String
+branches b = do
+  let result = "$result"
+  traverse_ (branch result) b
+  tell [mustache ["end"]]
+  pure result
+  where
+    branch : (result : String) -> (String, Writer (List String) String) -> Writer (List String) ()
+    branch result (condition, body) = do
+      tell [mustache [condition]]
+      value <- indentBlock body
+      indentBlock $ assign result value
+      pure ()
 
 define : Name -> Writer (List String) String -> String
 define name body = 
-  let (last, init) = runWriter body in
+  let (last, init) = runWriter $ indentBlock body in
   unlines [
     mustache ["define", quote $ helmName name],
-    unlines $ map indentLine init,
+    unlines init,
     indentLine $ mustache [last],
     mustache ["end"]
   ]
@@ -132,10 +154,11 @@ convert anf = pure $ " /* UNIMPLEMENTED!! \{show anf} */ "
 
 convertDefinition : (Name, ANFDef) -> String
 convertDefinition (name, (MkAFun args expr)) = define name $ do
-  tell [mustache ["$args := get . \"args\""]]
+  let argsVar = "$args"
+  assign argsVar $ call "get" [".", quote "args"]
   let
     assignArg : Int -> Writer (List String) ()
-    assignArg i = local i $ call "index" ["$args", show i]
+    assignArg i = local i $ call "index" [argsVar, show i]
   traverse_ assignArg args
   last <- convert expr
   pure $ "toYaml " ++ last
@@ -147,10 +170,6 @@ convertDefinition _ = ""
 compile : Ref Ctxt Defs -> Ref Syn SyntaxInfo -> (tmpDir : String) -> (execDir : String) -> ClosedTerm -> (outputFile : String) -> Core (Maybe String)
 compile syn defs tempDir outputDir term outputFile = do
   compileData <- getCompileData False ANF term
-  coreLift $ putStrLn 
-    $ unlines
-    $ map (\(a, b) => show a ++ "=" ++ show b)
-    $ compileData.anf
   let templates = map convertDefinition compileData.anf
   let outputPath = outputDir </> outputFile
   writeFile outputPath $ unlines templates
