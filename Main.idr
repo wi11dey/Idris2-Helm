@@ -43,9 +43,7 @@ dict entries = "dict" <| map entry entries where
   entry (key, value) = unwords [quote key, value]
 
 total assign : (lhs : String) -> (rhs : String) -> Writer (List String) ()
-assign lhs rhs with (lhs == rhs)
-  assign _ _ | True = pure ()
-  assign lhs rhs | otherwise = emit [lhs, ":=", rhs]
+assign lhs rhs = emit [lhs, ":=", rhs]
 
 total local : Int -> String -> Writer (List String) ()
 local i value = assign "$x\{show i}" value
