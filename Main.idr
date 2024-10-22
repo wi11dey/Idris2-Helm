@@ -126,7 +126,10 @@ convertOp DoubleFloor = "floor"
 convertOp (Cast StringType IntType) = "atoi"
 convertOp (Cast CharType IntType) = "atoi"
 convertOp (Cast _ DoubleType) = "float64"
-convertOp (Cast IntType StringType) = "printf \"%d\""
+convertOp (Cast StringType StringType) = "print"
+convertOp (Cast CharType StringType) = "print"
+convertOp (Cast DoubleType StringType) = "printf \"%f\""
+convertOp (Cast _ StringType) = "printf \"%d\""
 convertOp Crash = "fail"
 
 total convertVar : AVar -> String
