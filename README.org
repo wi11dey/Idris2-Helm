@@ -1,0 +1,26 @@
+#+title:Helm/Go template backend for Idris2
+
+The embedded Go text template enging is quickly becoming an industry-standard for actual logic, in modern reboot of PHP template hell. Look no further than the average [[https://helm.sh][Helm]] chart for the complex business logic used to deploy critical databases, implemented entirely in Go templates generating YAML. Similarly, many websites are generated with [[https://pkg.go.dev/html/template][html/template]], also relying on Go templating.
+
+To get a feel for the readability of complex Go templates, see [[https://github.com/bitnami/charts/blob/main/bitnami/kafka/templates/secrets.yaml][the Helm chart Bitnami uses to deploy Kafka]].
+
+Go templating for business logic is not going anywhere soon, but we can save our sanity by writing our templates in a clean language with strong dependent types, while still transpiling to Helm-compatible Go templates.
+
+* Build
+
+Build the Idris2 \rightarrow Go template compiler with
+
+#+begin_src sh
+idris2 --build typed-helm.ipkg
+#+end_src
+
+* Usage
+
+Write your templating code in Idris2, then run the custom Idris2 compiler you built in [[* Build]] to transpile it via
+#+begin_src 
+build/exec/typed-helm --cg helm YourTemplate.idr -o YourTemplate.tpl
+#+end_src
+
+* Prior literature
+
+- Redpanda’s [[https://github.com/redpanda-data/redpanda-operator/tree/main/gotohelm][gotohelm]] transpiler that translates a restricted subset of Go to Go the template language. Unlike gotohelm, this project supports the full power and expressivity of Idris syntax.
